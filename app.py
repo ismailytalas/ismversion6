@@ -255,14 +255,40 @@ with sekme2:
 
         # --- Hazır kuponlar (v5 yapısı) -----------------------------------------------
         st.markdown("#### 📋 Hazır kuponlar")
-        h1, h2, h3 = st.columns(3)
+        sc = v6.CFG.get("surpriz_altili", {})
+        h1, h2, h3, h4 = st.columns(4)
         hedef_dar = h1.number_input("Dar (kombinasyon)", 8, 2000, 48, 8, key=f"hd_{anahtar}")
         hedef_orta = h2.number_input("Orta (kombinasyon)", 50, 20000, 432, 50, key=f"ho_{anahtar}")
         hedef_genis = h3.number_input("Geniş (kombinasyon)", 200, 100000, 2592, 100, key=f"hg_{anahtar}")
+        hedef_sur = h4.number_input("💥 Sürpriz (kombinasyon)", 8, 100000, 432, 50, key=f"hs_{anahtar}")
+        with st.expander("💥 Sürpriz kuponu ayarları", expanded=False):
+            e1, e2 = st.columns(2)
+            kapi = e1.slider("Sürpriz kapısı (ayak sayısı)", 0, 6, int(sc.get("kapi", 2)), key=f"kp_{anahtar}",
+                             help="Kaos olasılığı en yüksek bu kadar ayağa (Sakin ayaklar hariç) en değerli "
+                                  f"sürpriz at (AGF {agf_esigi}+ ve model ilk {model_esigi}) zorla eklenir.")
+            guc = e2.slider("Değer gücü", 0.0, 2.0, float(sc.get("guc", 0.5)), 0.25, key=f"gc_{anahtar}",
+                            help="Kalan bütçe dağıtılırken halkın küçümsediği atlara (model+AGF / AGF oranı yüksek) "
+                                 "verilen ağırlık. 0 = normal kupon mantığı.")
+            st.caption("Geçmiş test (1.332 altılı, 2025–Eki 2026, model OOS, ikramiye vekili 1/ΠAGF): kapı 2 + "
+                       "güç 0,5 orta/geniş bütçede normal kupona yakın kaldı (halka karşı çarpan 1,02 / 1,07 ↔ "
+                       "0,94 / 0,93, aralıklar örtüşüyor), isabet ~0,5 puan düştü. Kazanan altılıların %62'sinde "
+                       "en az bir AGF 6+ kazanan var; sürpriz kupon bunları biraz daha sık yakalamayı dener, "
+                       "kalıcı bir avantaj gösterilmedi.")
+        kaos_p = [K[k]["kaos"]["p"] for k in ayak_no]
         hazir = {ad: v6.altili_oneri(ayaklar, h) for ad, h in
                  (("Dar", hedef_dar), ("Orta", hedef_orta), ("Geniş", hedef_genis))}
-        for kol, (ad, kup) in zip(st.columns(3), hazir.items()):
+        hazir["💥 Sürpriz"] = v6.altili_surpriz_oneri(ayaklar, hedef_sur, guc=guc, kaos_p=kaos_p, kapi=kapi,
+                                                      agf_min=agf_esigi, model_max=model_esigi)
+        sur_maske = {k: v6.surpriz_maskesi(d, agf_esigi, model_esigi) for k, d in zip(ayak_no, ayaklar)}
+
+        def _isaretle(k, s):
+            d = K[k]["d"]
+            agf_s = d.set_index("no")["agf_sira"]
+            return " - ".join(f"{int(n)}💥" if agf_s.get(n, 0) >= agf_esigi else str(int(n)) for n in s)
+
+        for kol, (ad, kup) in zip(st.columns(4), hazir.items()):
             oz = v6.altili_ozet(ayaklar, kup, misli)
+            so = v6.altili_surpriz_ozet(ayaklar, kup)
             with kol:
                 st.markdown(f"**{ad}**")
                 a1, a2 = st.columns(2)
@@ -270,9 +296,10 @@ with sekme2:
                 a2.metric("Bedel", f"{oz['maliyet']:,.0f} TL")
                 a1.metric("İsabet olasılığı", f"%{100*oz['p']:.2f}")
                 a2.metric("Halka göre", f"{oz['avantaj']:.2f}×")
+                st.caption(f"💥 AGF {agf_esigi}+ at: {so['surpriz_at']} · sürprizli ayak: {so['surpriz_ayak']}/6")
                 genis(st.dataframe, pd.DataFrame([
                     {"Ayak": f"{k}. Koşu {K[k]['kaos']['ikon']}", "At": len(s),
-                     "Seçimler": " - ".join(str(int(n)) for n in s)}
+                     "Seçimler": _isaretle(k, s)}
                     for k, s in zip(ayak_no, kup)]), hide_index=True)
                 if st.button(f"✏️ {ad} kuponunu düzenle", key=f"duz_{ad}_{anahtar}"):
                     _yukle(kup)
@@ -286,16 +313,36 @@ with sekme2:
             genis(st.dataframe, alt, hide_index=True)
         with st.expander("Her ayakta yedek atlar (kümülatif kapsama)"):
             genis(st.dataframe, v6.yedek_at_tablosu(ayaklar, ayak_no), hide_index=True)
+        with st.expander(f"💥 Her ayakta sürpriz adayları (AGF {agf_esigi}+ ve model ilk {model_esigi})"):
+            sat = []
+            for k, d in zip(ayak_no, ayaklar):
+                for r in d[sur_maske[k]].itertuples():
+                    sat.append({"Koşu": f"{k} {K[k]['kaos']['ikon']}", "No": v6._no(r.no), "At": r.at,
+                                "AGF sıra": int(r.agf_sira), "Model sıra": int(r.model_sira),
+                                "AGF %": round(100 * r.pa, 1), "Karışım %": round(100 * r.pk, 1),
+                                "Halk küçümseme": round(r.pk / r.pa, 2)})
+            if sat:
+                genis(st.dataframe, pd.DataFrame(sat), hide_index=True)
+                st.caption("Halk küçümseme = karışım olasılığı / AGF. 1'in üstü: model + halk karışımı atı "
+                           "halktan daha şanslı görüyor.")
+            else:
+                st.caption("Bu altılıda sürpriz adayı yok.")
 
         # --- Kendi kuponun --------------------------------------------------------------
         st.divider()
         st.markdown("#### ✏️ Kendi kuponun")
         st.caption("Hazır kuponlardan birini 'düzenle' ile buraya al ya da sıfırdan seç.")
-        b = st.columns(2)
+        b = st.columns(3)
         if b[0].button("Temizle", key=f"btn_tem_{anahtar}"):
             _yukle([[] for _ in ayaklar])
         if b[1].button("Banko (her ayağa 1 at)", key=f"btn_ban_{anahtar}"):
             _yukle(v6.altili_oneri(ayaklar, 1))
+        if b[2].button("💥 Her ayağa sürpriz adaylarını ekle", key=f"btn_sur_{anahtar}",
+                       help="Mevcut seçimine her ayaktaki sürpriz adaylarını ekler."):
+            for i, (k, d) in enumerate(zip(ayak_no, ayaklar)):
+                anahtar_i = f"ayak_{anahtar}_{i}"
+                ek = [int(n) for n in d[sur_maske[k]]["no"] if pd.notna(n)]
+                ss[anahtar_i] = list(dict.fromkeys(ss.get(anahtar_i, []) + ek))
 
         secim = []
         kolonlar = st.columns(3)
@@ -305,7 +352,8 @@ with sekme2:
                 st.markdown(f"**{i+1}. ayak — {k}. koşu** {ka['ikon']} {ka['seviye']}")
                 anahtar_i = f"ayak_{anahtar}_{i}"
                 ss.setdefault(anahtar_i, [])
-                lab = {int(r.no): f"{int(r.no)} {r.at} · %{100*r.pk:.0f} · AGF {r.agf_sira}."
+                sm = sur_maske[k]
+                lab = {int(r.no): f"{'💥 ' if sm.loc[r.Index] else ''}{int(r.no)} {r.at} · %{100*r.pk:.0f} · AGF {r.agf_sira}."
                        for r in d.itertuples() if pd.notna(r.no)}
                 s = st.multiselect("Atlar", list(lab), key=anahtar_i, format_func=lambda n, lab=lab: lab[n],
                                    label_visibility="collapsed")
@@ -324,6 +372,9 @@ with sekme2:
             m4.metric("Halka göre", f"{oz['avantaj']:.2f}×",
                       help="Senin isabet olasılığın / halkın (AGF) isabet olasılığı. 1'in üstü: kupon halkın "
                            "küçümsediği atları içeriyor; tutarsa ikramiye ortalamanın üstünde olur.")
+            so = v6.altili_surpriz_ozet(ayaklar, secim)
+            st.caption(f"💥 Kuponda AGF {agf_esigi}+ at: {so['surpriz_at']} · sürprizli ayak: {so['surpriz_ayak']}/6 · "
+                       f"getiri vekili (halka göre): {so['getiri_carpani']:.2f}×")
             kupon = " / ".join(",".join(str(n) for n in sorted(s)) for s in secim)
             st.code(kupon, language=None)
             zayif = [f"{ayak_no[i]}. koşu (%{100*float(a[a['no'].isin(s)].pk.sum()):.0f})"
