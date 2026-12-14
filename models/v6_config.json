@@ -1,5 +1,5 @@
 {
- "aciklama": "tjk-v6 ayarları — scripts/*_backtest.py çıktılarından (fit: 2022-2024, test: 2025-2026-08)",
+ "aciklama": "tjk-v6 ayarları — karışım: hız figürlü LightGBM (fit 2022-2024); kaos ve ikili: önceki backtestler (fit 2022-2024)",
  "agf_min": 0.005,
  "dogu": [
   "Şanlıurfa",
@@ -42,48 +42,48 @@
   ],
   "agirliklar": {
    "GLOBAL": [
-    0.1277,
-    0.9454
+    0.1454,
+    0.9167
    ],
    "H1-diğer": [
-    0.1174,
-    0.9376
+    0.1562,
+    0.8977
    ],
    "H1-doğu": [
-    0.2486,
-    0.6146
+    0.3407,
+    0.5062
    ],
    "H2-diğer": [
-    0.0308,
-    1.0385
+    0.0755,
+    0.9994
    ],
    "H2-doğu": [
-    0.0726,
-    0.8669
+    0.0549,
+    0.871
    ],
    "H3-diğer": [
-    0.0946,
-    0.9541
+    0.1077,
+    0.9325
    ],
    "H3-doğu": [
-    0.1649,
-    0.9238
+    0.1382,
+    0.9191
    ],
    "H4-diğer": [
-    0.1795,
-    1.0167
+    0.1844,
+    0.9917
    ],
    "H4-doğu": [
-    0.3109,
-    0.7259
+    0.3432,
+    0.6491
    ],
    "H5-diğer": [
-    0.1289,
-    0.9747
+    0.144,
+    0.9425
    ],
    "H5-doğu": [
-    0.2144,
-    0.8135
+    0.1987,
+    0.7855
    ]
   }
  },
@@ -142,5 +142,36 @@
     1.0
    ]
   ]
+ },
+ "surpriz_altili": {
+  "kapi": 2,
+  "guc": 0.5,
+  "aciklama": "scripts/altili_surpriz_backtest.py — 1.332 altılı, 2025-01..2026-10 OOS, vekil 1/ΠAGF",
+  "backtest_halka_karsi_carpan": {
+   "96": {
+    "normal": 1.02,
+    "surpriz": 0.89
+   },
+   "432": {
+    "normal": 0.94,
+    "surpriz": 1.02
+   },
+   "2592": {
+    "normal": 0.93,
+    "surpriz": 1.07
+   }
+  },
+  "kazanan_altililarda_agf6_orani": 0.62
+ },
+ "kume": {
+  "aciklama": "scripts/kume_backtest.py — KMeans k=64, koşu içi profil; uygulamaya alınmadı",
+  "test_logloss": {
+   "AGF": 1.8005,
+   "Model": 1.9412,
+   "Kume64": 2.0514,
+   "AGF+Model": 1.7995,
+   "AGF+Model+Kume": 1.7998
+  },
+  "sonuc": "tek başına LGBM'den zayıf, AGF+Model karışımına katkı yok; sürpriz ROI'de v6 bayrağıyla aynı"
  }
 }
