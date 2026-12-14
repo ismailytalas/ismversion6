@@ -22,6 +22,7 @@ import lightgbm as lgb
 from . import scraper
 from .features import build_features, add_label_from_results
 from .history import add_history_features
+from .hiz import hiz_figurleri
 from .model import FEATURE_COLS, RACE_KEY
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -87,6 +88,7 @@ def ozellik_uret(hist: pd.DataFrame, prog: pd.DataFrame,
     """
     prog = prog.copy()
     prog["S"] = np.nan
+    prog["Derece"] = np.nan          # program satırında süre yok; hız figürü yalnızca geçmişten
     birlesik = add_label_from_results(pd.concat([hist, prog], ignore_index=True))
     birlesik["kazandi"] = birlesik["kazandi"].fillna(0)
 
@@ -96,6 +98,7 @@ def ozellik_uret(hist: pd.DataFrame, prog: pd.DataFrame,
     df["ilk2"] = (df["bitis"] <= 2).astype(float)
     df.loc[df["bitis"].isna(), "ilk2"] = np.nan
     df = add_history_features(df)
+    df = hiz_figurleri(df)
 
     bugun = df[df["tarih"] == str(tarih)].copy()
     gecmis = df[(df["tarih"] < str(tarih)) & df["bitis"].notna()].copy()

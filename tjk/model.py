@@ -22,8 +22,9 @@ import lightgbm as lgb
 from .features import FEATURE_COLS as BASE_FEATURES
 from .history import HISTORY_FEATURES
 from .raceclass import RACE_CLASS_FEATURES
+from .hiz import HIZ_FEATURES
 
-FEATURE_COLS = BASE_FEATURES + HISTORY_FEATURES + RACE_CLASS_FEATURES
+FEATURE_COLS = BASE_FEATURES + HISTORY_FEATURES + RACE_CLASS_FEATURES + HIZ_FEATURES
 
 RACE_KEY = ["tarih", "sehir", "kosu_no"]
 
