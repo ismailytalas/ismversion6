@@ -215,3 +215,75 @@ def yedek_at_tablosu(ayaklar: list[pd.DataFrame], ayak_no: list[int], n: int = 6
                       "Kümülatif %": round(100 * kum, 1), "AGF sıra": int(r.agf_sira),
                       "Model sıra": int(r.model_sira)})
     return pd.DataFrame(s)
+
+
+# --------------------------------------------------------------------------- Altılı — sürpriz odaklı
+def surpriz_maskesi(d: pd.DataFrame, agf_min: int | None = None, model_max: int | None = None) -> pd.Series:
+    ic = CFG["ikili"]
+    agf_min = ic["surpriz_agf_sira_min"] if agf_min is None else agf_min
+    model_max = ic["surpriz_model_sira_max"] if model_max is None else model_max
+    return (d["agf_sira"] >= agf_min) & (d["model_sira"] <= model_max)
+
+
+def altili_surpriz_oneri(ayaklar: list[pd.DataFrame], hedef_komb: int, guc: float = 1.0,
+                         kaos_p: list[float] | None = None, kapi: int = 2, max_at: int = 8,
+                         agf_min: int | None = None, model_max: int | None = None) -> list[list]:
+    """Sürpriz odaklı kupon.
+
+    1) Her ayağa karışım favorisi konur.
+    2) Sürpriz kapısı: kaos olasılığı en yüksek `kapi` ayağa (Sakin ayaklar hariç) o ayağın en değerli
+       sürpriz atı (AGF sırası agf_min+ ve model ilk model_max) eklenir.
+    3) Kalan bütçe greedy doldurulur. Amaç = log P(isabet) + guc · log(getiri/maliyet),
+       getiri vekili = Σ Π pk/pa (ikramiye ≈ 1/Π AGF). guc = 0 → normal kupon gibi davranır;
+       guc büyüdükçe halkın küçümsediği atlar öne çıkar, isabet düşer, tutunca ikramiye büyür.
+    """
+    pk = [a.pk.values for a in ayaklar]
+    r = [a.pk.values / a.pa.values for a in ayaklar]
+    sec = [[0] for _ in ayaklar]                       # ayaklar pk'ya göre sıralı: 0 = favori
+
+    if kapi and kaos_p is not None:
+        e1 = CFG["kaos"]["esikler"][0]
+        sira = sorted((i for i, p in enumerate(kaos_p) if p >= e1), key=lambda i: -kaos_p[i])
+        for i in sira[:kapi]:
+            m = surpriz_maskesi(ayaklar[i], agf_min, model_max).values.copy()
+            m[sec[i]] = False
+            if m.any() and math.prod(len(s) for s in sec) * 2 <= hedef_komb:
+                j = int(np.argmax(np.where(m, r[i], -np.inf)))
+                sec[i].append(j)
+
+    def deger(i, s):
+        return math.log(pk[i][s].sum()) + guc * math.log(r[i][s].mean())
+
+    while True:
+        best, bs = None, 0.0
+        n_top = math.prod(len(s) for s in sec)
+        for i, s in enumerate(sec):
+            n = len(s)
+            if n >= min(len(pk[i]), max_at) or n_top / n * (n + 1) > hedef_komb:
+                continue
+            simdi = deger(i, s)
+            dc = math.log((n + 1) / n)
+            for j in range(len(pk[i])):
+                if j in s:
+                    continue
+                sk = (deger(i, s + [j]) - simdi) / dc
+                if sk > bs:
+                    best, bs = (i, j), sk
+        if best is None:
+            break
+        sec[best[0]].append(best[1])
+    return [a["no"].values[sorted(s)].tolist() for a, s in zip(ayaklar, sec)]
+
+
+def altili_surpriz_ozet(ayaklar: list[pd.DataFrame], secim: list[list]) -> dict:
+    """Kupondaki sürpriz yükü: AGF 6+ at sayısı, sürprizli ayak sayısı, getiri vekili (halka göre)."""
+    agf_min = CFG["ikili"]["surpriz_agf_sira_min"]
+    n_at = n_ayak = 0
+    getiri = 1.0
+    for a, s in zip(ayaklar, secim):
+        x = a[a["no"].isin(s)]
+        k = int((x.agf_sira >= agf_min).sum())
+        n_at += k
+        n_ayak += k > 0
+        getiri *= float((x.pk / x.pa).mean()) if len(x) else 1.0
+    return {"surpriz_at": n_at, "surpriz_ayak": n_ayak, "getiri_carpani": getiri}
