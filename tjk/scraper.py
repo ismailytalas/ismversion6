@@ -17,6 +17,10 @@ from __future__ import annotations
 import io
 import re
 import time
+import random
+import hashlib
+import pathlib
+import tempfile
 import datetime as dt
 from urllib.parse import quote
 
@@ -27,10 +31,23 @@ from bs4 import BeautifulSoup
 BASE = "https://www.tjk.org"
 CDN = "https://medya-cdn.tjk.org/raporftp/TJKPDF"
 
+# TJK'nın önündeki CDN (MerlinCDN) sade başlıklı istekleri bot sayıp 429 + Retry-After: 1800 döndürüyor
+# (Aralık 2026). Tam tarayıcı başlıklarıyla 200. Accept-Encoding'de br var → requirements'ta brotli olmalı.
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                  "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
-    "Accept-Language": "tr-TR,tr;q=0.9",
+                  "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Accept-Encoding": "gzip, deflate, br",
+    "Connection": "keep-alive",
+    "Upgrade-Insecure-Requests": "1",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "none",
+    "Sec-Fetch-User": "?1",
+    "Sec-Ch-Ua": '"Chromium";v="131", "Not_A Brand";v="24"',
+    "Sec-Ch-Ua-Mobile": "?0",
+    "Sec-Ch-Ua-Platform": '"Windows"',
 }
 
 SESSION = requests.Session()
@@ -91,10 +108,77 @@ def _iso_date(date: dt.date) -> str:
     return date.strftime("%Y-%m-%d")
 
 
-def _get(url: str, **kw) -> requests.Response:
-    r = SESSION.get(url, timeout=30, **kw)
-    r.raise_for_status()
-    return r
+# --- Nazik istek: 429/5xx'te bekleyip yeniden dene, olmazsa son başarılı kopyayı kullan --------------
+# Streamlit Cloud'un çıkış IP'si başka uygulamalarla ortak; TJK bu IP'yi zaman zaman sınırlıyor (429).
+TEKRAR_KODLARI = {429, 500, 502, 503, 504}
+DENEME = 4                       # toplam deneme
+MAKS_BEKLEME = 20                # tek beklemede en fazla (sn)
+ONBELLEK = pathlib.Path(tempfile.gettempdir()) / "tjk_onbellek"
+ONBELLEK_OMUR = 12 * 3600        # hata anında en fazla bu kadar eski kopya kullanılır
+ESKI_KULLANILAN: dict[str, float] = {}   # url -> kopyanın yaşı (sn); uygulama uyarı gösterir
+
+
+class TJKSinirHatasi(requests.HTTPError):
+    """TJK istekleri sınırlıyor (429) ve önbellekte kullanılabilir kopya yok."""
+
+
+def _onbellek_yolu(url: str) -> pathlib.Path:
+    return ONBELLEK / (hashlib.sha1(url.encode("utf-8")).hexdigest() + ".bin")
+
+
+class _OnbellekCevap:
+    """requests.Response yerine geçen hafif nesne (önbellekten)."""
+    status_code = 200
+
+    def __init__(self, icerik: bytes, url: str):
+        self.content, self.url = icerik, url
+
+    @property
+    def text(self) -> str:
+        return self.content.decode("utf-8", errors="replace")
+
+    def raise_for_status(self):
+        return None
+
+
+def _get(url: str, **kw):
+    son_hata = None
+    for i in range(DENEME):
+        try:
+            r = SESSION.get(url, timeout=30, **kw)
+        except requests.RequestException as e:
+            son_hata = e
+            r = None
+        if r is not None and r.status_code not in TEKRAR_KODLARI:
+            r.raise_for_status()
+            if not kw:
+                try:
+                    ONBELLEK.mkdir(parents=True, exist_ok=True)
+                    _onbellek_yolu(url).write_bytes(r.content)
+                except OSError:
+                    pass
+                ESKI_KULLANILAN.pop(url, None)
+            return r
+        if r is not None:
+            son_hata = requests.HTTPError(f"{r.status_code} {r.reason} — {url}", response=r)
+        if i < DENEME - 1:
+            bekle = 2 * 2 ** i + random.uniform(0, 1)               # 2, 4, 8 sn (+ rastgele)
+            ra = r.headers.get("Retry-After") if r is not None else None
+            if ra and str(ra).strip().isdigit():
+                bekle = max(bekle, int(ra))
+            time.sleep(min(bekle, MAKS_BEKLEME))
+    # tüm denemeler başarısız: son başarılı kopya varsa onu ver
+    p = _onbellek_yolu(url)
+    if not kw and p.exists():
+        yas = time.time() - p.stat().st_mtime
+        if yas <= ONBELLEK_OMUR:
+            ESKI_KULLANILAN[url] = yas
+            return _OnbellekCevap(p.read_bytes(), url)
+    durum = getattr(getattr(son_hata, "response", None), "status_code", None)
+    if durum == 429:
+        raise TJKSinirHatasi("TJK şu an istekleri sınırlıyor (429 Too Many Requests). "
+                             "Birkaç dakika sonra tekrar dene.") from son_hata
+    raise son_hata
 
 
 # ---------------------------------------------------------------------------

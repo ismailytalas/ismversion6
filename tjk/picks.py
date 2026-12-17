@@ -62,7 +62,10 @@ def gecmisi_yukle() -> pd.DataFrame:
     return add_label_from_results(raw)
 
 
-def gunun_programi(tarih: dt.date, sehir: str | None = None) -> pd.DataFrame:
+def gunun_programi(tarih: dt.date, sehir: str | None = None,
+                   sehir_id: int | None = None) -> pd.DataFrame:
+    if sehir and sehir_id is not None:          # şehir listesini tekrar çekme (TJK'ya bir istek az)
+        return scraper.get_program(tarih, sehir_id, sehir)
     parcalar = []
     for sid, ad in scraper.get_cities(tarih):
         if not scraper.is_domestic(ad):
