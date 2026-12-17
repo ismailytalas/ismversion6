@@ -9,3 +9,4 @@ pyarrow
 altair>=5
 scikit-learn
 scipy
+brotli
