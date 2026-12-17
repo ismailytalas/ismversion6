@@ -72,6 +72,10 @@ def _sehirler(t: dt.date):
 
 try:
     sehirler = _sehirler(tarih)
+except scraper.TJKSinirHatasi as e:
+    st.error(f"⏳ {e}\n\nTJK'nın CDN'i istekleri sınırladığında 30 dakikaya kadar bekletebiliyor. "
+             "Sayfayı sık yenileme.")
+    st.stop()
 except Exception as e:
     st.error(f"TJK'ya ulaşılamadı: {e}")
     st.stop()
@@ -89,14 +93,14 @@ def _gecmis():
 
 
 @st.cache_data(ttl=900, show_spinner="Program çekiliyor…")
-def _program(t: dt.date, sehir: str, token: int):
-    return gunun_programi(t, sehir)
+def _program(t: dt.date, sehir: str, sid: int, token: int):
+    return gunun_programi(t, sehir, sid)
 
 
 @st.cache_resource(show_spinner="Özellikler ve model tahminleri hazırlanıyor…", max_entries=6)
 def _tahminler(t_str: str, sehir: str, yeniden_egit: bool, token: int):
     t = dt.date.fromisoformat(t_str)
-    prog = _program(t, sehir, token)
+    prog = _program(t, sehir, sehir_id, token)
     if prog.empty:
         return None
     bugun, gecmis = ozellik_uret(_gecmis(), prog, t)
@@ -112,6 +116,13 @@ try:
 except FileNotFoundError as e:
     st.error(f"{e}\n\nÖnce `python scripts/collect_history.py` çalıştırın.")
     st.stop()
+except scraper.TJKSinirHatasi as e:
+    st.error(f"⏳ {e}")
+    st.stop()
+if scraper.ESKI_KULLANILAN:
+    dk = max(scraper.ESKI_KULLANILAN.values()) / 60
+    st.warning(f"⏳ TJK şu an istekleri sınırlıyor; {dk:.0f} dakika önceki kopya gösteriliyor. "
+               "AGF ve program bilgisi güncel olmayabilir — birkaç dakika sonra 🔄 yenile.")
 if sonuc is None:
     st.warning("Bu hipodrom için program verisi alınamadı.")
     st.stop()
