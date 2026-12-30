@@ -3,13 +3,16 @@
 
     streamlit run tjk_v6_app.py
 """
+import ctypes
 import datetime as dt
+import gc
+import threading
 
 import pandas as pd
 import streamlit as st
 
 from tjk import scraper, sonuclar, eda, v6
-from tjk.picks import (gecmisi_yukle, gunun_programi, ozellik_uret,
+from tjk.picks import (gecmisi_yukle, gunun_programi, ozellik_uret, model_dosyalari_var,
                        modelleri_hazirla, tahmin_et, surpriz_notlari, PIYASA_KOLONLARI)
 from tjk.model import FEATURE_COLS
 
@@ -83,8 +86,23 @@ if not sehirler:
     st.warning("Bu tarihte yurt içi koşu bulunamadı.")
     st.stop()
 
-secili = st.selectbox("Hipodrom", sehirler, format_func=lambda x: x[1])
-sehir_id, sehir_adi = secili
+# --- Hipodrom seçimi: ağır hesap yalnızca butona basınca başlar ----------------------
+# Seçim kutusunu değiştirmek tek başına hiçbir şey hesaplatmaz; Streamlit Cloud'da bellek
+# sınırı (~2,7 GB) olduğu için özellik üretimi bilinçli olarak butona bağlandı.
+ss.setdefault("aktif", None)          # (tarih_iso, sehir_id, sehir_adi) — en son hesaplanan
+with st.form("hipodrom_formu", border=False):
+    c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+    _sid = {ad: sid for sid, ad in sehirler}
+    secim = c1.selectbox("Hipodrom", list(_sid), key="hipodrom_secim")
+    if genis(c2.form_submit_button, "📊 Hesapla", type="primary"):
+        ss.aktif = (tarih.isoformat(), _sid[secim], secim)
+
+if not ss.aktif or ss.aktif[0] != tarih.isoformat():
+    st.info("Hipodromu seçip **📊 Hesapla**'ya bas. Özellikler ve model tahminleri o zaman hazırlanır "
+            "(ilk seferde ~1 dakika sürebilir).")
+    st.stop()
+_, sehir_id, sehir_adi = ss.aktif
+secili = (sehir_id, sehir_adi)
 
 
 @st.cache_resource(show_spinner="Geçmiş veri yükleniyor (ilk seferde uzun sürer)…")
@@ -92,27 +110,48 @@ def _gecmis():
     return gecmisi_yukle()
 
 
+@st.cache_resource
+def _hesap_kilidi():
+    """Aynı anda iki kullanıcı hesap başlatırsa bellek iki katına çıkmasın diye sıraya alır."""
+    return threading.Lock()
+
+
+def _bellegi_birak():
+    gc.collect()
+    try:                                  # Linux (Streamlit Cloud): boşalan belleği işletim sistemine geri ver
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:
+        pass
+
+
 @st.cache_data(ttl=900, show_spinner="Program çekiliyor…")
 def _program(t: dt.date, sehir: str, sid: int, token: int):
     return gunun_programi(t, sehir, sid)
 
 
-@st.cache_resource(show_spinner="Özellikler ve model tahminleri hazırlanıyor…", max_entries=6)
-def _tahminler(t_str: str, sehir: str, yeniden_egit: bool, token: int):
+@st.cache_resource(show_spinner="Özellikler ve model tahminleri hazırlanıyor…", max_entries=4)
+def _tahminler(t_str: str, sehir: str, sid: int, yeniden_egit: bool, token: int):
     t = dt.date.fromisoformat(t_str)
-    prog = _program(t, sehir, sehir_id, token)
+    prog = _program(t, sehir, sid, token)
     if prog.empty:
         return None
-    bugun, gecmis = ozellik_uret(_gecmis(), prog, t)
-    if bugun.empty:
-        return None
-    feats = [c for c in FEATURE_COLS if c in gecmis.columns and c not in PIYASA_KOLONLARI]
-    m_win, m_ilk2 = modelleri_hazirla(gecmis, feats, yeniden_egit)
-    return tahmin_et(bugun, m_win, m_ilk2, feats), dt.datetime.now()
+    # Geçmişin özellikli kopyası (~1 GB) yalnızca model eğitilecekse üretilir.
+    egitim = yeniden_egit or not model_dosyalari_var()
+    with _hesap_kilidi():
+        try:
+            bugun, gecmis = ozellik_uret(_gecmis(), prog, t, gecmis_dondur=egitim)
+            if bugun.empty:
+                return None
+            feats = [c for c in FEATURE_COLS if c in bugun.columns and c not in PIYASA_KOLONLARI]
+            m_win, m_ilk2 = modelleri_hazirla(gecmis, feats, egitim)
+            del gecmis
+            return tahmin_et(bugun, m_win, m_ilk2, feats), dt.datetime.now()
+        finally:
+            _bellegi_birak()
 
 
 try:
-    sonuc = _tahminler(tarih.isoformat(), sehir_adi, yeniden, ss.yenile)
+    sonuc = _tahminler(tarih.isoformat(), sehir_adi, sehir_id, yeniden, ss.yenile)
 except FileNotFoundError as e:
     st.error(f"{e}\n\nÖnce `python scripts/collect_history.py` çalıştırın.")
     st.stop()
