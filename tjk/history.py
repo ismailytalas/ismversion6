@@ -41,20 +41,24 @@ def _prior_counts(df: pd.DataFrame, keys: list[str], target: str) -> pd.DataFram
 def add_prior_rate(df: pd.DataFrame, keys: list[str], prefix: str,
                    target: str = "kazandi", alpha: float = 20.0,
                    add_count: bool = True) -> pd.DataFrame:
-    """df'e '<prefix>_rate' (düzleştirilmiş geçmiş oran) ve '<prefix>_n' ekler."""
+    """df'e '<prefix>_rate' (düzleştirilmiş geçmiş oran) ve '<prefix>_n' ekler.
+
+    Bellek: tüm tabloyu kopyalayıp merge etmek yerine yalnızca anahtar kolonları
+    birleştirilir ve sonuç kolonları df'e YERİNDE yazılır (df değiştirilir ve döndürülür).
+    Sol birleştirme satır sırasını korur; sonuçlar eski sürümle birebir aynıdır.
+    """
     if target not in df.columns or any(k not in df.columns for k in keys):
         return df
-    d = df.copy()
-    prior = _prior_counts(d, keys, target)
-    d = d.merge(prior, on=keys + ["tarih"], how="left")
+    prior = _prior_counts(df[keys + ["tarih", target]], keys, target)
+    m = df[keys + ["tarih"]].merge(prior, on=keys + ["tarih"], how="left")
 
-    global_mean = d[target].mean()
-    d[f"{prefix}_rate"] = ((d["prior_sum"] + alpha * global_mean) /
-                           (d["prior_n"] + alpha))
+    global_mean = df[target].mean()
+    df[f"{prefix}_rate"] = ((m["prior_sum"] + alpha * global_mean) /
+                            (m["prior_n"] + alpha)).to_numpy()
     # Hiç geçmişi olmayanlar genel ortalamaya oturur (yukarıdaki formül bunu sağlar)
     if add_count:
-        d[f"{prefix}_n"] = d["prior_n"].fillna(0)
-    return d.drop(columns=["prior_sum", "prior_n"])
+        df[f"{prefix}_n"] = m["prior_n"].fillna(0).to_numpy()
+    return df
 
 
 def add_days_since_last_run(df: pd.DataFrame, horse_col: str = "at") -> pd.DataFrame:
@@ -88,8 +92,8 @@ def add_history_features(df: pd.DataFrame, alpha: float = 20.0) -> pd.DataFrame:
     Girdi: build_features + add_label_from_results uygulanmış, 'kazandi' ve
     'tarih' kolonları olan tam veri (eğitim seti veya eğitim+bugünün programı).
     """
-    d = df.copy()
-    d = d.sort_values("tarih").reset_index(drop=True)
+    # sort_values zaten yeni bir tablo üretir; ayrıca copy() gereksiz (bellek)
+    d = df.sort_values("tarih").reset_index(drop=True)
 
     if "kazandi" not in d.columns:
         # Tahmin edilecek günün programında etiket yoktur; geçmiş veriyle

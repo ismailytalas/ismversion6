@@ -82,12 +82,17 @@ def gunun_programi(tarih: dt.date, sehir: str | None = None,
 
 
 def ozellik_uret(hist: pd.DataFrame, prog: pd.DataFrame,
-                 tarih: dt.date) -> tuple[pd.DataFrame, pd.DataFrame]:
+                 tarih: dt.date, gecmis_dondur: bool = True
+                 ) -> tuple[pd.DataFrame, pd.DataFrame | None]:
     """Geçmiş + bugünü birlikte işler; (bugün, geçmiş) döndürür.
 
     Birlikte işlemek şart: atın/jokeyin geçmiş istatistikleri ancak tüm
     tarihçeye bakılarak hesaplanır. Bugünün satırlarında sonuç yok; etiketi
     0 veriyoruz — prior hesabı aynı günü zaten dışladığı için sızıntı olmaz.
+
+    gecmis_dondur=False: geçmişin özellikli kopyası (~1 GB) üretilmez, ikinci
+    değer None döner. Model dosyadan okunacaksa (yeniden eğitim yoksa) yeterlidir
+    ve bellek tepesini ciddi düşürür (Streamlit Cloud).
     """
     prog = prog.copy()
     prog["S"] = np.nan
@@ -98,21 +103,26 @@ def ozellik_uret(hist: pd.DataFrame, prog: pd.DataFrame,
     df = build_features(birlesik)
     df["kazandi"] = birlesik["kazandi"].values
     df["bitis"] = birlesik["bitis"].values
+    del birlesik                      # bundan sonra gerekmiyor (bellek)
     df["ilk2"] = (df["bitis"] <= 2).astype(float)
     df.loc[df["bitis"].isna(), "ilk2"] = np.nan
     df = add_history_features(df)
     df = hiz_figurleri(df)
 
     bugun = df[df["tarih"] == str(tarih)].copy()
+    if not gecmis_dondur:
+        return bugun, None
     gecmis = df[(df["tarih"] < str(tarih)) & df["bitis"].notna()].copy()
     return bugun, gecmis
 
 
-def modelleri_hazirla(gecmis: pd.DataFrame, feats: list[str],
+def modelleri_hazirla(gecmis: pd.DataFrame | None, feats: list[str],
                       yeniden: bool = False):
     MODELS.mkdir(exist_ok=True)
     y_win, y_ilk2 = MODELS / "temel_win.txt", MODELS / "temel_ilk2.txt"
     if yeniden or not y_win.exists() or not y_ilk2.exists():
+        if gecmis is None:
+            raise ValueError("Model eğitimi için geçmiş özellikler gerekli (gecmis_dondur=True).")
         d1 = gecmis.dropna(subset=["kazandi"])
         d2 = gecmis.dropna(subset=["ilk2"])
         m_win = lgb.train(PARAMS, lgb.Dataset(d1[feats], label=d1["kazandi"]), 800)
@@ -123,6 +133,10 @@ def modelleri_hazirla(gecmis: pd.DataFrame, feats: list[str],
         m_win = lgb.Booster(model_file=str(y_win))
         m_ilk2 = lgb.Booster(model_file=str(y_ilk2))
     return m_win, m_ilk2
+
+
+def model_dosyalari_var() -> bool:
+    return (MODELS / "temel_win.txt").exists() and (MODELS / "temel_ilk2.txt").exists()
 
 
 def tahmin_et(bugun: pd.DataFrame, m_win, m_ilk2,
